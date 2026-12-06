@@ -1,0 +1,12 @@
+{
+  "account": "242172277996",
+  "region": "us-east-2",
+  "vpcCidr": "10.20.0.0/16",
+  "databaseName": "payments",
+  "instanceIdentifier": "payments-db",
+  "tags": {
+    "Project": "InfraDatabase",
+    "ManagedBy": "CDK",
+    "Environment": "dev"
+  }
+}

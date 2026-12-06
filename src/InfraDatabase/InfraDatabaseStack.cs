@@ -1,0 +1,28 @@
+using Amazon.CDK;
+using Constructs;
+using InfraDatabase.Config;
+using InfraDatabase.Database;
+
+namespace InfraDatabase
+{
+    /// <summary>
+    /// Composes the payments database resources: a VPC with isolated subnets (no NAT gateway) and a
+    /// PostgreSQL RDS instance placed in those subnets. Each part lives in its own class under <c>Database</c>.
+    /// </summary>
+    public class InfraDatabaseStack : Stack
+    {
+        internal InfraDatabaseStack(Construct scope, string id, IStackProps props = null) : base(scope, id, props)
+        {
+            var config = InfraConfig.From(Node);
+
+            var network = new PaymentsNetwork(this, config);
+            var database = new PaymentsDatabase(this, config, network.Vpc);
+
+            new CfnOutput(this, "VpcId", new CfnOutputProps { Value = network.Vpc.VpcId });
+            new CfnOutput(this, "DbEndpoint", new CfnOutputProps { Value = database.Instance.DbInstanceEndpointAddress });
+            new CfnOutput(this, "DbPort", new CfnOutputProps { Value = database.Instance.DbInstanceEndpointPort });
+            new CfnOutput(this, "DbSecretArn", new CfnOutputProps { Value = database.Instance.Secret.SecretArn });
+            new CfnOutput(this, "DbSecurityGroupId", new CfnOutputProps { Value = database.SecurityGroup.SecurityGroupId });
+        }
+    }
+}
