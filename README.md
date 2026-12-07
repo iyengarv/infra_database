@@ -6,6 +6,8 @@ AWS CDK (C#) stack for the payments database:
 - **RDS for PostgreSQL 18.3** `payments-db` on a **db.t4g.micro** instance, in the isolated subnets, not publicly accessible, encrypted at rest, 1-day backups, deletion protection on.
 - **Master credentials** generated and stored in AWS Secrets Manager (`payments_admin`).
 - **Security group** for the database with no ingress rules. Add rules for each consumer.
+- **Migrator secret** `PaymentsMigratorSecret`: the password for the `payments_migrator` PostgreSQL role, which runs schema migrations (see the `payments_database` repo).
+- **Migration runner IAM role** `PaymentsMigrationRunnerRole`: assumed by a CodeBuild project in the VPC. It can read the master secret and the migrator secret, write build logs under `/aws/codebuild/<environment>-payments-migrations*`, and use VPC networking. The runner's CodeBuild project and its security group are not created here yet.
 
 ## Project layout
 
@@ -20,7 +22,8 @@ src/InfraDatabase/
 │   └── InfraConfig.cs            Loads and validates the environment file
 └── Database/
     ├── PaymentsNetwork.cs        VPC with isolated subnets
-    └── PaymentsDatabase.cs       Security group and RDS PostgreSQL instance
+    ├── PaymentsDatabase.cs       Security group and RDS PostgreSQL instance
+    └── MigrationAccess.cs        Migrator secret and migration runner IAM role
 ```
 
 ## Environments

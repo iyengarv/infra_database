@@ -17,12 +17,15 @@ namespace InfraDatabase
 
             var network = new PaymentsNetwork(this, config);
             var database = new PaymentsDatabase(this, config, network.Vpc);
+            var migrations = new MigrationAccess(this, config, database.Instance);
 
             new CfnOutput(this, "VpcId", new CfnOutputProps { Value = network.Vpc.VpcId });
             new CfnOutput(this, "DbEndpoint", new CfnOutputProps { Value = database.Instance.DbInstanceEndpointAddress });
             new CfnOutput(this, "DbPort", new CfnOutputProps { Value = database.Instance.DbInstanceEndpointPort });
             new CfnOutput(this, "DbSecretArn", new CfnOutputProps { Value = database.Instance.Secret.SecretArn });
             new CfnOutput(this, "DbSecurityGroupId", new CfnOutputProps { Value = database.SecurityGroup.SecurityGroupId });
+            new CfnOutput(this, "MigratorSecretArn", new CfnOutputProps { Value = migrations.MigratorSecret.SecretArn });
+            new CfnOutput(this, "MigrationRunnerRoleArn", new CfnOutputProps { Value = migrations.Runner.RoleArn });
         }
     }
 }
