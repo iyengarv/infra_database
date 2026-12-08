@@ -133,17 +133,33 @@ namespace InfraDatabase.Database
                         Value = $"{migrations.MigratorSecret.SecretArn}:password"
                     }
                 },
-                // Placeholder. The bootstrap and Liquibase steps go here once the runner image and source are chosen.
+                // The source zip is the payments_database repo, so paths below are relative to its root.
+                // Needs psql and Liquibase (with the PostgreSQL JDBC driver) on the runner image. The standard
+                // CodeBuild image has neither, and the runner has no internet route, so the pre_build check fails
+                // fast if a tool is missing.
                 BuildSpec = BuildSpec.FromObjectToYaml(new Dictionary<string, object>
                 {
                     ["version"] = "0.2",
                     ["phases"] = new Dictionary<string, object>
                     {
+                        ["pre_build"] = new Dictionary<string, object>
+                        {
+                            ["commands"] = new[]
+                            {
+                                "command -v psql >/dev/null || { echo 'psql is not installed on this runner image'; exit 1; }",
+                                "command -v liquibase >/dev/null || { echo 'liquibase is not installed on this runner image'; exit 1; }"
+                            }
+                        },
                         ["build"] = new Dictionary<string, object>
                         {
                             ["commands"] = new[]
                             {
-                                "echo Migration runner is connected. Add the bootstrap and Liquibase commands here."
+                                // One-time per environment, idempotent. Connects as the master user.
+                                "echo 'Bootstrap: payments_migrator role and payments schema'",
+                                "PGPASSWORD=\"$MASTER_PASSWORD\" psql \"host=$DB_HOST port=$DB_PORT dbname=$DB_NAME user=payments_admin sslmode=require\" -v migrator_password=\"$MIGRATOR_PASSWORD\" -v ON_ERROR_STOP=1 -f bootstrap/001_create_payments_migrator.sql",
+                                // Every migration after that runs as payments_migrator, never as the master user.
+                                "echo 'Liquibase: applying changelog to the payments schema'",
+                                "liquibase --url=\"jdbc:postgresql://$DB_HOST:$DB_PORT/$DB_NAME?sslmode=require\" --username=payments_migrator --password=\"$MIGRATOR_PASSWORD\" --changelog-file=changelog/db.changelog-master.yaml --default-schema-name=payments update"
                             }
                         }
                     }
