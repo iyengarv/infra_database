@@ -38,9 +38,6 @@ namespace InfraDatabase.Database
             RunnerSecurityGroup.AddEgressRule(database.SecurityGroup, Port.Tcp(5432), "PostgreSQL to payments database");
             database.SecurityGroup.AddIngressRule(RunnerSecurityGroup, Port.Tcp(5432), "PostgreSQL from migration runner");
 
-            // Runner -> AWS services over HTTPS. The isolated subnets have no internet route, so only VPC endpoints
-            // (S3 gateway, Secrets Manager, CloudWatch Logs, CodeBuild) are reachable on 443.
-            RunnerSecurityGroup.AddEgressRule(Peer.AnyIpv4(), Port.Tcp(443), "HTTPS to VPC endpoints");
 
             // Build source. Upload the zipped payments_database repo to this bucket at SourceKey before a build.
             SourceBucket = new Bucket(scope, "PaymentsMigrationSourceBucket", new BucketProps
@@ -68,6 +65,17 @@ namespace InfraDatabase.Database
                 AllowAllOutbound = false
             });
             EndpointSecurityGroup.AddIngressRule(RunnerSecurityGroup, Port.Tcp(443), "HTTPS from migration runner");
+
+            // Runner -> AWS over HTTPS, to exactly two destinations. The isolated subnets have no internet route:
+            //   1. the interface endpoints (Secrets Manager, CloudWatch Logs, CodeBuild, ECR API, ECR Docker), by security group;
+            //   2. the S3 gateway endpoint, which is reached through the regional S3 prefix list, not an IP range.
+            // Nothing else on 443 is allowed, so the runner cannot reach the public internet.
+            RunnerSecurityGroup.AddEgressRule(EndpointSecurityGroup, Port.Tcp(443), "HTTPS to VPC interface endpoints");
+            var s3PrefixList = PrefixList.FromLookup(scope, "PaymentsS3PrefixList", new PrefixListLookupOptions
+            {
+                PrefixListName = $"com.amazonaws.{Stack.Of(scope).Region}.s3"
+            });
+            RunnerSecurityGroup.AddEgressRule(Peer.PrefixList(s3PrefixList.PrefixListId), Port.Tcp(443), "HTTPS to S3 gateway endpoint");
 
             var endpointSubnets = new SubnetSelection { SubnetType = SubnetType.PRIVATE_ISOLATED };
             vpc.AddInterfaceEndpoint("PaymentsSecretsManagerEndpoint", new InterfaceVpcEndpointOptions

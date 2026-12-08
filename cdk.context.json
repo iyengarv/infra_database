@@ -3,5 +3,11 @@
     "us-east-2a",
     "us-east-2b",
     "us-east-2c"
+  ],
+  "cc-api-provider:account=242172277996:expectedMatchCount=exactly-one:propertiesToReturn.0=PrefixListId:propertyMatch.PrefixListName=com.amazonaws.us-east-2.s3:region=us-east-2:typeName=AWS$:$:EC2$:$:PrefixList": [
+    {
+      "PrefixListId": "pl-7ba54012",
+      "Identifier": "pl-7ba54012"
+    }
   ]
 }
