@@ -63,4 +63,4 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Deploy
-        run: cdk deploy --require-approval never -c environment=dev
+        run: cdk deploy --all --require-approval never -c environment=dev

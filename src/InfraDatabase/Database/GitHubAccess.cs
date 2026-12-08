@@ -23,12 +23,9 @@ namespace InfraDatabase.Database
 
         public GitHubAccess(Construct scope, MigrationRunner runner)
         {
-            // One OIDC provider per account. There was none in the account before this stack.
-            var provider = new OpenIdConnectProvider(scope, "GitHubOidcProvider", new OpenIdConnectProviderProps
-            {
-                Url = $"https://{Issuer}",
-                ClientIds = new[] { "sts.amazonaws.com" }
-            });
+            // The GitHub OIDC provider is account-wide and is owned by GitHubOidcStack. Reference it by ARN; this creates nothing.
+            var provider = OpenIdConnectProvider.FromOpenIdConnectProviderArn(scope, "GitHubOidcProvider",
+                $"arn:{Stack.Of(scope).Partition}:iam::{Stack.Of(scope).Account}:oidc-provider/{Issuer}");
 
             DeployRole = new Role(scope, "GitHubInfraDeployRole", new RoleProps
             {

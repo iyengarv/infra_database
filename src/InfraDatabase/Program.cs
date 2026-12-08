@@ -38,7 +38,10 @@ namespace InfraDatabase
                 };
             }
 
-            new InfraDatabaseStack(app, "InfraDatabaseStack", props);
+            var oidc = new GitHubOidcStack(app, "GitHubOidcStack", props);
+            var database = new InfraDatabaseStack(app, "InfraDatabaseStack", props);
+            // The deploy roles trust the provider by ARN, so deploy the provider first.
+            database.AddStackDependency(oidc);
             app.Synth();
         }
     }
