@@ -46,7 +46,9 @@ namespace InfraDatabase.Database
                 BlockPublicAccess = BlockPublicAccess.BLOCK_ALL,
                 EnforceSSL = true,
                 Versioned = true,
-                RemovalPolicy = RemovalPolicy.RETAIN
+                // Learning project: delete the bucket and its objects, all versions included, with the stack.
+                AutoDeleteObjects = true,
+                RemovalPolicy = RemovalPolicy.DESTROY
             });
 
             // S3 gateway endpoint: lets the runner download its source without a NAT gateway. Free.
@@ -118,7 +120,9 @@ namespace InfraDatabase.Database
                 ImageTagMutability = TagMutability.IMMUTABLE,
                 ImageScanOnPush = true,
                 Encryption = RepositoryEncryption.AES_256,
-                RemovalPolicy = RemovalPolicy.RETAIN
+                // Learning project: delete the images with the repository.
+                EmptyOnDelete = true,
+                RemovalPolicy = RemovalPolicy.DESTROY
             });
 
             // Bootstrap: the only project that gets the master password. Runs only when bootstrap/ changes.

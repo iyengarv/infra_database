@@ -2,7 +2,7 @@
 
 AWS CDK (C#) for the payments database, and the GitHub Actions identity that its repos deploy with. There are two stacks:
 
-- **`GitHubOidcStack`**: the account's GitHub Actions OIDC provider. Every repo's deploy roles trust it. It's retained on delete, so deleting this stack leaves the provider in place.
+- **`GitHubOidcStack`**: the account's GitHub Actions OIDC provider. Every repo's deploy roles trust it. Deleting it deletes the provider, so delete the stacks that trust it first.
 - **`InfraDatabaseStack`**: the network, the database, the migration runner, and the deploy roles for this repo and for `payments_database`.
 
 ## What InfraDatabaseStack creates
@@ -100,8 +100,8 @@ Rules:
 ## Things to know
 
 - **Dev-only settings.** Backup retention (1 day) and deletion protection (on) are dev values. Review them before any prod deploy.
-- **Deleting the stack deletes the database.** `InfraDatabaseStack` uses `RemovalPolicy.DESTROY`, and deletion protection has to be turned off first. The migrator secret, the source bucket, and the runner repository use `RETAIN`.
-- **Don't delete `GitHubOidcStack`.** Every repo's deploy roles trust its provider by ARN. Removing it breaks GitHub Actions deploys across all repos.
+- **Deleting the stack deletes everything in it.** This is a learning project, so every resource is removed with its stack: the database, the migrator secret, the source bucket (with all its versions), and the runner images. Deletion protection on the database has to be turned off first. Secrets Manager keeps a deleted secret for a recovery window (7 to 30 days) before its name can be reused.
+- **Tear down in this order:** `infra_messaging`, `infra_users`, then `infra_database`, then `GitHubOidcStack`. The OIDC provider is last, because every repo's deploy roles trust it. Deleting it first breaks the other stacks' deploys.
 - **No internet access.** With no NAT gateway, resources in the isolated subnets reach AWS only through the endpoints listed above.
 - **Nothing outside the VPC can reach the database.** Consumers must run inside the VPC, with a 5432 ingress rule on the database security group.
 - **TLS.** The migration projects connect with `sslmode=verify-full` against the RDS CA bundle in `payments_database/certs/`.

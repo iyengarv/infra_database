@@ -6,8 +6,8 @@ namespace InfraDatabase
 {
     /// <summary>
     /// The GitHub Actions OIDC provider for this account. An account can have only one provider per URL, and every
-    /// repo's deploy roles trust it by ARN, so it lives in its own stack instead of a database stack. It is retained,
-    /// so deleting this stack leaves the provider in place.
+    /// repo's deploy roles trust it by ARN, so it lives in its own stack instead of a database stack. Deleting this
+    /// stack deletes the provider, so delete the stacks that trust it first.
     /// </summary>
     public class GitHubOidcStack : Stack
     {
@@ -20,7 +20,7 @@ namespace InfraDatabase
                 ClientIdList = new[] { "sts.amazonaws.com" },
                 ThumbprintList = new[] { "ab9d0263244dd0326eb67015705a667e79cfe998" }
             });
-            provider.ApplyRemovalPolicy(RemovalPolicy.RETAIN);
+            provider.ApplyRemovalPolicy(RemovalPolicy.DESTROY);
 
             new CfnOutput(this, "GitHubOidcProviderArn", new CfnOutputProps { Value = provider.AttrArn });
         }

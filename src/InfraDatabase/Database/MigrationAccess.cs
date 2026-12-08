@@ -28,7 +28,7 @@ namespace InfraDatabase.Database
                     ExcludePunctuation = true,
                     PasswordLength = 32
                 },
-                RemovalPolicy = RemovalPolicy.RETAIN
+                RemovalPolicy = RemovalPolicy.DESTROY
             });
 
             BootstrapRunner = new Role(scope, "PaymentsBootstrapRunnerRole", new RoleProps
