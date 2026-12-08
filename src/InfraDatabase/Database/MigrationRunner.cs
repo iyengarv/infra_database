@@ -54,6 +54,36 @@ namespace InfraDatabase.Database
                 Subnets = new[] { new SubnetSelection { SubnetType = SubnetType.PRIVATE_ISOLATED } }
             });
 
+            // Interface endpoints for the AWS APIs the runner calls. Each one is a private IP in the isolated subnets.
+            // Only the runner's security group may reach them, on 443.
+            EndpointSecurityGroup = new SecurityGroup(scope, "PaymentsVpcEndpointSecurityGroup", new SecurityGroupProps
+            {
+                Vpc = vpc,
+                Description = "HTTPS endpoints for the payments migration runner",
+                AllowAllOutbound = false
+            });
+            EndpointSecurityGroup.AddIngressRule(RunnerSecurityGroup, Port.Tcp(443), "HTTPS from migration runner");
+
+            var endpointSubnets = new SubnetSelection { SubnetType = SubnetType.PRIVATE_ISOLATED };
+            vpc.AddInterfaceEndpoint("PaymentsSecretsManagerEndpoint", new InterfaceVpcEndpointOptions
+            {
+                Service = InterfaceVpcEndpointAwsService.SECRETS_MANAGER,
+                Subnets = endpointSubnets,
+                SecurityGroups = new[] { EndpointSecurityGroup }
+            });
+            vpc.AddInterfaceEndpoint("PaymentsCloudWatchLogsEndpoint", new InterfaceVpcEndpointOptions
+            {
+                Service = InterfaceVpcEndpointAwsService.CLOUDWATCH_LOGS,
+                Subnets = endpointSubnets,
+                SecurityGroups = new[] { EndpointSecurityGroup }
+            });
+            vpc.AddInterfaceEndpoint("PaymentsCodeBuildEndpoint", new InterfaceVpcEndpointOptions
+            {
+                Service = InterfaceVpcEndpointAwsService.CODEBUILD,
+                Subnets = endpointSubnets,
+                SecurityGroups = new[] { EndpointSecurityGroup }
+            });
+
             Project = new Project(scope, "PaymentsMigrationProject", new ProjectProps
             {
                 // The log group for this project is /aws/codebuild/<ProjectName>, which matches the role's log policy.
@@ -124,6 +154,9 @@ namespace InfraDatabase.Database
 
         /// <summary>Security group attached to the migration runner.</summary>
         public SecurityGroup RunnerSecurityGroup { get; }
+
+        /// <summary>Security group on the VPC interface endpoints. Accepts 443 from the runner only.</summary>
+        public SecurityGroup EndpointSecurityGroup { get; }
 
         /// <summary>CodeBuild project that runs the migrations.</summary>
         public Project Project { get; }
