@@ -144,7 +144,7 @@ namespace InfraDatabase.Database
                     new[]
                     {
                         "echo 'Bootstrap: payments_migrator role and payments schema'",
-                        "PGPASSWORD=\"$MASTER_PASSWORD\" psql \"host=$DB_HOST port=$DB_PORT dbname=$DB_NAME user=payments_admin sslmode=verify-full sslrootcert=$CODEBUILD_SRC_DIR/certs/rds-global-bundle.pem\" -v migrator_password=\"$MIGRATOR_PASSWORD\" -v ON_ERROR_STOP=1 -f bootstrap/001_create_payments_migrator.sql"
+                        "PGPASSWORD=\"$MASTER_PASSWORD\" psql \"host=$DB_HOST port=$DB_PORT dbname=$DB_NAME user=payments_admin sslmode=verify-full sslrootcert=$CODEBUILD_SRC_DIR/certs/rds-global-bundle.pem\" -v ON_ERROR_STOP=1 -f bootstrap/001_create_payments_migrator.sql"
                     }),
                 Timeout = Duration.Minutes(15)
             });
