@@ -38,7 +38,7 @@ jobs:
     needs: synth
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: dev
+    # No GitHub environment here: naming one changes the OIDC subject and the role's trust policy would reject it.
     permissions:
       id-token: write
       contents: read
