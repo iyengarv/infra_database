@@ -1,0 +1,137 @@
+using System.Collections.Generic;
+using Amazon.CDK;
+using Amazon.CDK.AWS.CodeBuild;
+using Amazon.CDK.AWS.EC2;
+using Amazon.CDK.AWS.S3;
+using Constructs;
+using InfraDatabase.Config;
+
+namespace InfraDatabase.Database
+{
+    /// <summary>
+    /// The CodeBuild project that runs database migrations inside the VPC, and the security group it uses.
+    /// The runner can reach PostgreSQL on 5432 and nothing else, except HTTPS inside the VPC for VPC endpoints.
+    /// The database security group accepts 5432 from this runner only.
+    /// </summary>
+    public sealed class MigrationRunner
+    {
+        public MigrationRunner(
+            Construct scope,
+            InfraConfig config,
+            Vpc vpc,
+            PaymentsDatabase database,
+            MigrationAccess migrations)
+        {
+            RunnerSecurityGroup = new SecurityGroup(scope, "PaymentsMigrationRunnerSecurityGroup", new SecurityGroupProps
+            {
+                Vpc = vpc,
+                Description = "Migration runner (CodeBuild) for the payments database",
+                AllowAllOutbound = false
+            });
+
+            // Runner -> database
+            RunnerSecurityGroup.AddEgressRule(database.SecurityGroup, Port.Tcp(5432), "PostgreSQL to payments database");
+            database.SecurityGroup.AddIngressRule(RunnerSecurityGroup, Port.Tcp(5432), "PostgreSQL from migration runner");
+
+            // Runner -> AWS services over HTTPS. The isolated subnets have no internet route, so only VPC endpoints
+            // (S3 gateway, Secrets Manager, CloudWatch Logs, CodeBuild) are reachable on 443.
+            RunnerSecurityGroup.AddEgressRule(Peer.AnyIpv4(), Port.Tcp(443), "HTTPS to VPC endpoints");
+
+            // Build source. Upload the zipped payments_database repo to this bucket at SourceKey before a build.
+            SourceBucket = new Bucket(scope, "PaymentsMigrationSourceBucket", new BucketProps
+            {
+                Encryption = BucketEncryption.S3_MANAGED,
+                BlockPublicAccess = BlockPublicAccess.BLOCK_ALL,
+                EnforceSSL = true,
+                Versioned = true,
+                RemovalPolicy = RemovalPolicy.RETAIN
+            });
+
+            // S3 gateway endpoint: lets the runner download its source without a NAT gateway. Free.
+            vpc.AddGatewayEndpoint("PaymentsMigrationS3Endpoint", new GatewayVpcEndpointOptions
+            {
+                Service = GatewayVpcEndpointAwsService.S3,
+                Subnets = new[] { new SubnetSelection { SubnetType = SubnetType.PRIVATE_ISOLATED } }
+            });
+
+            Project = new Project(scope, "PaymentsMigrationProject", new ProjectProps
+            {
+                // The log group for this project is /aws/codebuild/<ProjectName>, which matches the role's log policy.
+                ProjectName = $"{config.Environment}-payments-migrations",
+                Description = "Runs bootstrap and Liquibase migrations for the payments database inside the VPC",
+                Role = migrations.Runner,
+                Source = Source.S3(new S3SourceProps
+                {
+                    Bucket = SourceBucket,
+                    Path = SourceKey
+                }),
+                Environment = new BuildEnvironment
+                {
+                    BuildImage = LinuxBuildImage.STANDARD_7_0,
+                    ComputeType = ComputeType.SMALL,
+                    Privileged = false
+                },
+                Vpc = vpc,
+                SubnetSelection = new SubnetSelection { SubnetType = SubnetType.PRIVATE_ISOLATED },
+                SecurityGroups = new[] { RunnerSecurityGroup },
+                EnvironmentVariables = new Dictionary<string, IBuildEnvironmentVariable>
+                {
+                    ["DB_HOST"] = new BuildEnvironmentVariable
+                    {
+                        Type = BuildEnvironmentVariableType.PLAINTEXT,
+                        Value = database.Instance.DbInstanceEndpointAddress
+                    },
+                    ["DB_PORT"] = new BuildEnvironmentVariable
+                    {
+                        Type = BuildEnvironmentVariableType.PLAINTEXT,
+                        Value = database.Instance.DbInstanceEndpointPort
+                    },
+                    ["DB_NAME"] = new BuildEnvironmentVariable
+                    {
+                        Type = BuildEnvironmentVariableType.PLAINTEXT,
+                        Value = config.DatabaseName
+                    },
+                    // Passwords come from Secrets Manager at build time. They are never stored in the project.
+                    ["MASTER_PASSWORD"] = new BuildEnvironmentVariable
+                    {
+                        Type = BuildEnvironmentVariableType.SECRETS_MANAGER,
+                        Value = $"{database.Instance.Secret.SecretArn}:password"
+                    },
+                    ["MIGRATOR_PASSWORD"] = new BuildEnvironmentVariable
+                    {
+                        Type = BuildEnvironmentVariableType.SECRETS_MANAGER,
+                        Value = $"{migrations.MigratorSecret.SecretArn}:password"
+                    }
+                },
+                // Placeholder. The bootstrap and Liquibase steps go here once the runner image and source are chosen.
+                BuildSpec = BuildSpec.FromObjectToYaml(new Dictionary<string, object>
+                {
+                    ["version"] = "0.2",
+                    ["phases"] = new Dictionary<string, object>
+                    {
+                        ["build"] = new Dictionary<string, object>
+                        {
+                            ["commands"] = new[]
+                            {
+                                "echo Migration runner is connected. Add the bootstrap and Liquibase commands here."
+                            }
+                        }
+                    }
+                }),
+                Timeout = Duration.Minutes(30)
+            });
+        }
+
+        /// <summary>Security group attached to the migration runner.</summary>
+        public SecurityGroup RunnerSecurityGroup { get; }
+
+        /// <summary>CodeBuild project that runs the migrations.</summary>
+        public Project Project { get; }
+
+        /// <summary>Bucket holding the zipped payments_database source the project builds from.</summary>
+        public Bucket SourceBucket { get; }
+
+        /// <summary>Object key of the source zip inside <see cref="SourceBucket"/>.</summary>
+        public const string SourceKey = "payments-database.zip";
+    }
+}

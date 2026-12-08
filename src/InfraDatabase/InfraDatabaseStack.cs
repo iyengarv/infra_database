@@ -18,6 +18,7 @@ namespace InfraDatabase
             var network = new PaymentsNetwork(this, config);
             var database = new PaymentsDatabase(this, config, network.Vpc);
             var migrations = new MigrationAccess(this, config, database.Instance);
+            var runner = new MigrationRunner(this, config, network.Vpc, database, migrations);
 
             new CfnOutput(this, "VpcId", new CfnOutputProps { Value = network.Vpc.VpcId });
             new CfnOutput(this, "DbEndpoint", new CfnOutputProps { Value = database.Instance.DbInstanceEndpointAddress });
@@ -26,6 +27,8 @@ namespace InfraDatabase
             new CfnOutput(this, "DbSecurityGroupId", new CfnOutputProps { Value = database.SecurityGroup.SecurityGroupId });
             new CfnOutput(this, "MigratorSecretArn", new CfnOutputProps { Value = migrations.MigratorSecret.SecretArn });
             new CfnOutput(this, "MigrationRunnerRoleArn", new CfnOutputProps { Value = migrations.Runner.RoleArn });
+            new CfnOutput(this, "MigrationRunnerSecurityGroupId", new CfnOutputProps { Value = runner.RunnerSecurityGroup.SecurityGroupId });
+            new CfnOutput(this, "MigrationProjectName", new CfnOutputProps { Value = runner.Project.ProjectName });
         }
     }
 }

@@ -7,7 +7,12 @@ AWS CDK (C#) stack for the payments database:
 - **Master credentials** generated and stored in AWS Secrets Manager (`payments_admin`).
 - **Security group** for the database with no ingress rules. Add rules for each consumer.
 - **Migrator secret** `PaymentsMigratorSecret`: the password for the `payments_migrator` PostgreSQL role, which runs schema migrations (see the `payments_database` repo).
-- **Migration runner IAM role** `PaymentsMigrationRunnerRole`: assumed by a CodeBuild project in the VPC. It can read the master secret and the migrator secret, write build logs under `/aws/codebuild/<environment>-payments-migrations*`, and use VPC networking. The runner's CodeBuild project and its security group are not created here yet.
+- **Migration runner IAM role** `PaymentsMigrationRunnerRole`: assumed by a CodeBuild project in the VPC. It can read the master secret and the migrator secret, write build logs under `/aws/codebuild/<environment>-payments-migrations*`, and use VPC networking. - **Migration runner** `<environment>-payments-migrations`: a CodeBuild project in the isolated subnets, using `PaymentsMigrationRunnerRole`. It has its own security group, `PaymentsMigrationRunnerSecurityGroup`, which can reach the database on 5432. The database security group accepts 5432 from that runner only.
+- **Source bucket** `PaymentsMigrationSourceBucket`: the runner builds from `payments-database.zip` in this bucket. Upload the zipped `payments_database` repo there before each build. The S3 gateway endpoint lets the runner reach it.
+
+Gaps before the runner can work in full:
+- The isolated subnets have no internet route, so the runner needs VPC interface endpoints for Secrets Manager (`secretsmanager`), CloudWatch Logs (`logs`), and CodeBuild (`codebuild`). These are not created here because they cost money per endpoint.
+- The buildspec is a placeholder. The bootstrap and Liquibase steps go in once the runner image is chosen. The standard CodeBuild image has no `psql` or Liquibase.
 
 ## Project layout
 
