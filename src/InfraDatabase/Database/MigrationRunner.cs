@@ -136,7 +136,7 @@ namespace InfraDatabase.Database
                     new[]
                     {
                         "echo 'Bootstrap: payments_migrator role and payments schema'",
-                        "PGPASSWORD=\"$MASTER_PASSWORD\" psql \"host=$DB_HOST port=$DB_PORT dbname=$DB_NAME user=payments_admin sslmode=require\" -v migrator_password=\"$MIGRATOR_PASSWORD\" -v ON_ERROR_STOP=1 -f bootstrap/001_create_payments_migrator.sql"
+                        "PGPASSWORD=\"$MASTER_PASSWORD\" psql \"host=$DB_HOST port=$DB_PORT dbname=$DB_NAME user=payments_admin sslmode=verify-full sslrootcert=$CODEBUILD_SRC_DIR/certs/rds-global-bundle.pem\" -v migrator_password=\"$MIGRATOR_PASSWORD\" -v ON_ERROR_STOP=1 -f bootstrap/001_create_payments_migrator.sql"
                     }),
                 Timeout = Duration.Minutes(15)
             });
@@ -162,7 +162,7 @@ namespace InfraDatabase.Database
                     new[]
                     {
                         "echo 'Liquibase: applying changelog to the payments schema'",
-                        "liquibase --url=\"jdbc:postgresql://$DB_HOST:$DB_PORT/$DB_NAME?sslmode=require\" --username=payments_migrator --password=\"$MIGRATOR_PASSWORD\" --changelog-file=changelog/db.changelog-master.yaml --default-schema-name=payments update"
+                        "liquibase --url=\"jdbc:postgresql://$DB_HOST:$DB_PORT/$DB_NAME?sslmode=verify-full&sslrootcert=$CODEBUILD_SRC_DIR/certs/rds-global-bundle.pem\" --username=payments_migrator --password=\"$MIGRATOR_PASSWORD\" --changelog-file=changelog/db.changelog-master.yaml --default-schema-name=payments update"
                     }),
                 Timeout = Duration.Minutes(30)
             });
@@ -206,7 +206,12 @@ namespace InfraDatabase.Database
         /// <summary>buildspec with a pre_build check for each required tool, then the given build commands.</summary>
         private static BuildSpec Spec(string[] tools, string[] buildCommands)
         {
-            var preBuild = new List<string>();
+            // The RDS CA bundle is committed to payments_database, so the build fails fast if it is missing.
+            // Connections use verify-full against this bundle, not require, which accepts any certificate.
+            var preBuild = new List<string>
+            {
+                "test -f \"$CODEBUILD_SRC_DIR/certs/rds-global-bundle.pem\" || { echo 'RDS CA bundle is missing from the source'; exit 1; }"
+            };
             foreach (var tool in tools)
             {
                 preBuild.Add($"command -v {tool} >/dev/null || {{ echo '{tool} is not installed on this runner image'; exit 1; }}");
