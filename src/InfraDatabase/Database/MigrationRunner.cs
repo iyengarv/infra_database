@@ -10,8 +10,12 @@ using InfraDatabase.Config;
 namespace InfraDatabase.Database
 {
     /// <summary>
-    /// The CodeBuild project that runs database migrations inside the VPC, and the security group it uses.
-    /// The runner can reach PostgreSQL on 5432 and nothing else, except HTTPS inside the VPC for VPC endpoints.
+    /// The CodeBuild projects that run database work inside the VPC, and the security group they use.
+    /// <list type="bullet">
+    /// <item><c>dev-payments-bootstrap</c>: creates the payments_migrator role and schema. The only project with the master password. The workflow runs it only when bootstrap/ changes.</item>
+    /// <item><c>dev-payments-migrations</c>: runs Liquibase as payments_migrator. Has only the migrator password.</item>
+    /// </list>
+    /// Both can reach PostgreSQL on 5432 and nothing else, except HTTPS inside the VPC for VPC endpoints.
     /// The database security group accepts 5432 from this runner only.
     /// </summary>
     public sealed class MigrationRunner
@@ -109,88 +113,113 @@ namespace InfraDatabase.Database
                 RemovalPolicy = RemovalPolicy.RETAIN
             });
 
-            Project = new Project(scope, "PaymentsMigrationProject", new ProjectProps
+            // Bootstrap: the only project that gets the master password. Runs only when bootstrap/ changes.
+            var bootstrapVariables = ConnectionVariables(database, config);
+            bootstrapVariables["MASTER_PASSWORD"] = FromSecret(database.Instance.Secret.SecretArn);
+            bootstrapVariables["MIGRATOR_PASSWORD"] = FromSecret(migrations.MigratorSecret.SecretArn);
+
+            BootstrapProject = new Project(scope, "PaymentsBootstrapProject", new ProjectProps
             {
-                // The log group for this project is /aws/codebuild/<ProjectName>, which matches the role's log policy.
-                ProjectName = $"{config.Environment}-payments-migrations",
-                Description = "Runs bootstrap and Liquibase migrations for the payments database inside the VPC",
-                Role = migrations.Runner,
-                Source = Source.S3(new S3SourceProps
-                {
-                    Bucket = SourceBucket,
-                    Path = SourceKey
-                }),
-                Environment = new BuildEnvironment
-                {
-                    // Runner image pushed to the private ECR repository. Bump RunnerImageTag with each image change.
-                    BuildImage = LinuxBuildImage.FromEcrRepository(RunnerRepository, RunnerImageTag),
-                    ComputeType = ComputeType.SMALL,
-                    Privileged = false
-                },
+                // The log group for this project is /aws/codebuild/<ProjectName>, which matches the bootstrap role's log policy.
+                ProjectName = $"{config.Environment}-payments-bootstrap",
+                Description = "One-time bootstrap: creates the payments_migrator role and schema. Uses the master password.",
+                Role = migrations.BootstrapRunner,
+                Source = Source.S3(new S3SourceProps { Bucket = SourceBucket, Path = SourceKey }),
+                Environment = RunnerEnvironment(),
                 Vpc = vpc,
                 SubnetSelection = new SubnetSelection { SubnetType = SubnetType.PRIVATE_ISOLATED },
                 SecurityGroups = new[] { RunnerSecurityGroup },
-                EnvironmentVariables = new Dictionary<string, IBuildEnvironmentVariable>
-                {
-                    ["DB_HOST"] = new BuildEnvironmentVariable
-                    {
-                        Type = BuildEnvironmentVariableType.PLAINTEXT,
-                        Value = database.Instance.DbInstanceEndpointAddress
-                    },
-                    ["DB_PORT"] = new BuildEnvironmentVariable
-                    {
-                        Type = BuildEnvironmentVariableType.PLAINTEXT,
-                        Value = database.Instance.DbInstanceEndpointPort
-                    },
-                    ["DB_NAME"] = new BuildEnvironmentVariable
-                    {
-                        Type = BuildEnvironmentVariableType.PLAINTEXT,
-                        Value = config.DatabaseName
-                    },
-                    // Passwords come from Secrets Manager at build time. They are never stored in the project.
-                    ["MASTER_PASSWORD"] = new BuildEnvironmentVariable
-                    {
-                        Type = BuildEnvironmentVariableType.SECRETS_MANAGER,
-                        Value = $"{database.Instance.Secret.SecretArn}:password"
-                    },
-                    ["MIGRATOR_PASSWORD"] = new BuildEnvironmentVariable
-                    {
-                        Type = BuildEnvironmentVariableType.SECRETS_MANAGER,
-                        Value = $"{migrations.MigratorSecret.SecretArn}:password"
-                    }
-                },
+                EnvironmentVariables = bootstrapVariables,
                 // The source zip is the payments_database repo, so paths below are relative to its root.
-                // Needs psql and Liquibase (with the PostgreSQL JDBC driver) on the runner image. The standard
-                // CodeBuild image has neither, and the runner has no internet route, so the pre_build check fails
-                // fast if a tool is missing.
-                BuildSpec = BuildSpec.FromObjectToYaml(new Dictionary<string, object>
-                {
-                    ["version"] = "0.2",
-                    ["phases"] = new Dictionary<string, object>
+                BuildSpec = Spec(
+                    new[] { "psql" },
+                    new[]
                     {
-                        ["pre_build"] = new Dictionary<string, object>
-                        {
-                            ["commands"] = new[]
-                            {
-                                "command -v psql >/dev/null || { echo 'psql is not installed on this runner image'; exit 1; }",
-                                "command -v liquibase >/dev/null || { echo 'liquibase is not installed on this runner image'; exit 1; }"
-                            }
-                        },
-                        ["build"] = new Dictionary<string, object>
-                        {
-                            ["commands"] = new[]
-                            {
-                                // One-time per environment, idempotent. Connects as the master user.
-                                "echo 'Bootstrap: payments_migrator role and payments schema'",
-                                "PGPASSWORD=\"$MASTER_PASSWORD\" psql \"host=$DB_HOST port=$DB_PORT dbname=$DB_NAME user=payments_admin sslmode=require\" -v migrator_password=\"$MIGRATOR_PASSWORD\" -v ON_ERROR_STOP=1 -f bootstrap/001_create_payments_migrator.sql",
-                                // Every migration after that runs as payments_migrator, never as the master user.
-                                "echo 'Liquibase: applying changelog to the payments schema'",
-                                "liquibase --url=\"jdbc:postgresql://$DB_HOST:$DB_PORT/$DB_NAME?sslmode=require\" --username=payments_migrator --password=\"$MIGRATOR_PASSWORD\" --changelog-file=changelog/db.changelog-master.yaml --default-schema-name=payments update"
-                            }
-                        }
-                    }
-                }),
+                        "echo 'Bootstrap: payments_migrator role and payments schema'",
+                        "PGPASSWORD=\"$MASTER_PASSWORD\" psql \"host=$DB_HOST port=$DB_PORT dbname=$DB_NAME user=payments_admin sslmode=require\" -v migrator_password=\"$MIGRATOR_PASSWORD\" -v ON_ERROR_STOP=1 -f bootstrap/001_create_payments_migrator.sql"
+                    }),
+                Timeout = Duration.Minutes(15)
+            });
+
+            // Liquibase: runs as payments_migrator with only the migrator password. Runs on every migration deploy.
+            var migrationVariables = ConnectionVariables(database, config);
+            migrationVariables["MIGRATOR_PASSWORD"] = FromSecret(migrations.MigratorSecret.SecretArn);
+
+            Project = new Project(scope, "PaymentsMigrationProject", new ProjectProps
+            {
+                // The log group for this project is /aws/codebuild/<ProjectName>, which matches the migration role's log policy.
+                ProjectName = $"{config.Environment}-payments-migrations",
+                Description = "Runs Liquibase migrations for the payments database inside the VPC as payments_migrator",
+                Role = migrations.Runner,
+                Source = Source.S3(new S3SourceProps { Bucket = SourceBucket, Path = SourceKey }),
+                Environment = RunnerEnvironment(),
+                Vpc = vpc,
+                SubnetSelection = new SubnetSelection { SubnetType = SubnetType.PRIVATE_ISOLATED },
+                SecurityGroups = new[] { RunnerSecurityGroup },
+                EnvironmentVariables = migrationVariables,
+                BuildSpec = Spec(
+                    new[] { "liquibase" },
+                    new[]
+                    {
+                        "echo 'Liquibase: applying changelog to the payments schema'",
+                        "liquibase --url=\"jdbc:postgresql://$DB_HOST:$DB_PORT/$DB_NAME?sslmode=require\" --username=payments_migrator --password=\"$MIGRATOR_PASSWORD\" --changelog-file=changelog/db.changelog-master.yaml --default-schema-name=payments update"
+                    }),
                 Timeout = Duration.Minutes(30)
+            });
+        }
+
+        /// <summary>Connection settings shared by both projects. Plain values; no passwords.</summary>
+        private static Dictionary<string, IBuildEnvironmentVariable> ConnectionVariables(PaymentsDatabase database, InfraConfig config)
+        {
+            return new Dictionary<string, IBuildEnvironmentVariable>
+            {
+                ["DB_HOST"] = Plain(database.Instance.DbInstanceEndpointAddress),
+                ["DB_PORT"] = Plain(database.Instance.DbInstanceEndpointPort),
+                ["DB_NAME"] = Plain(config.DatabaseName)
+            };
+        }
+
+        private static IBuildEnvironmentVariable Plain(string value)
+        {
+            return new BuildEnvironmentVariable { Type = BuildEnvironmentVariableType.PLAINTEXT, Value = value };
+        }
+
+        // Passwords come from Secrets Manager at build time. They are never stored in the project.
+        private static IBuildEnvironmentVariable FromSecret(string secretArn)
+        {
+            return new BuildEnvironmentVariable { Type = BuildEnvironmentVariableType.SECRETS_MANAGER, Value = $"{secretArn}:password" };
+        }
+
+        private IBuildEnvironment RunnerEnvironment()
+        {
+            return new BuildEnvironment
+            {
+                // Runner image pushed to the private ECR repository. Bump RunnerImageTag with each image change.
+                // Needs psql and Liquibase (with the PostgreSQL JDBC driver). The runner has no internet route,
+                // so each project's pre_build check fails fast if its tool is missing.
+                BuildImage = LinuxBuildImage.FromEcrRepository(RunnerRepository, RunnerImageTag),
+                ComputeType = ComputeType.SMALL,
+                Privileged = false
+            };
+        }
+
+        /// <summary>buildspec with a pre_build check for each required tool, then the given build commands.</summary>
+        private static BuildSpec Spec(string[] tools, string[] buildCommands)
+        {
+            var preBuild = new List<string>();
+            foreach (var tool in tools)
+            {
+                preBuild.Add($"command -v {tool} >/dev/null || {{ echo '{tool} is not installed on this runner image'; exit 1; }}");
+            }
+
+            return BuildSpec.FromObjectToYaml(new Dictionary<string, object>
+            {
+                ["version"] = "0.2",
+                ["phases"] = new Dictionary<string, object>
+                {
+                    ["pre_build"] = new Dictionary<string, object> { ["commands"] = preBuild.ToArray() },
+                    ["build"] = new Dictionary<string, object> { ["commands"] = buildCommands }
+                }
             });
         }
 
@@ -206,10 +235,13 @@ namespace InfraDatabase.Database
         /// <summary>Tag of the runner image in <see cref="RunnerRepository"/>. Tags are immutable, so bump this for each new image.</summary>
         public const string RunnerImageTag = "5.0.4-v1";
 
-        /// <summary>CodeBuild project that runs the migrations.</summary>
+        /// <summary>CodeBuild project that creates the payments_migrator role and schema. Has the master password.</summary>
+        public Project BootstrapProject { get; }
+
+        /// <summary>CodeBuild project that runs the Liquibase migrations. Has only the migrator password.</summary>
         public Project Project { get; }
 
-        /// <summary>Bucket holding the zipped payments_database source the project builds from.</summary>
+        /// <summary>Bucket holding the zipped payments_database source the projects build from.</summary>
         public Bucket SourceBucket { get; }
 
         /// <summary>Object key of the source zip inside <see cref="SourceBucket"/>.</summary>

@@ -55,7 +55,7 @@ namespace InfraDatabase.Database
             {
                 Sid = "RunMigrationBuild",
                 Actions = new[] { "codebuild:StartBuild", "codebuild:BatchGetBuilds" },
-                Resources = new[] { runner.Project.ProjectArn }
+                Resources = new[] { runner.Project.ProjectArn, runner.BootstrapProject.ProjectArn }
             }));
         }
 

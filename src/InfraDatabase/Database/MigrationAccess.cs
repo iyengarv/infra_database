@@ -8,9 +8,11 @@ using InfraDatabase.Config;
 namespace InfraDatabase.Database
 {
     /// <summary>
-    /// Access for schema migrations: a password secret for the <c>payments_migrator</c> PostgreSQL role, and the
-    /// IAM role that the migration runner assumes. The runner runs Liquibase inside the VPC. It reads the master
-    /// secret once to create the migrator role, and reads the migrator secret for every migration after that.
+    /// Access for schema migrations, split by what each job needs:
+    /// <list type="bullet">
+    /// <item><c>BootstrapRunner</c>: reads the master secret to create the <c>payments_migrator</c> role and schema. Used only by the bootstrap project.</item>
+    /// <item><c>Runner</c>: reads only the migrator secret and runs Liquibase as <c>payments_migrator</c>. It never sees the master password.</item>
+    /// </list>
     /// </summary>
     public sealed class MigrationAccess
     {
@@ -29,29 +31,43 @@ namespace InfraDatabase.Database
                 RemovalPolicy = RemovalPolicy.RETAIN
             });
 
+            BootstrapRunner = new Role(scope, "PaymentsBootstrapRunnerRole", new RoleProps
+            {
+                AssumedBy = new ServicePrincipal("codebuild.amazonaws.com"),
+                Description = "Creates the payments_migrator role and schema. Reads the master secret; used only for bootstrap."
+            });
+            database.Secret.GrantRead(BootstrapRunner);
+            MigratorSecret.GrantRead(BootstrapRunner);
+            AllowBuildLogsAndNetworking(scope, config, BootstrapRunner, "payments-bootstrap");
+
             Runner = new Role(scope, "PaymentsMigrationRunnerRole", new RoleProps
             {
                 AssumedBy = new ServicePrincipal("codebuild.amazonaws.com"),
-                Description = "Runs payments database migrations (Liquibase) from inside the VPC"
+                Description = "Runs payments database migrations (Liquibase) from inside the VPC. Cannot read the master secret."
             });
-
-            // Master secret: only needed to run the one-time bootstrap that creates payments_migrator.
-            database.Secret.GrantRead(Runner);
             MigratorSecret.GrantRead(Runner);
+            AllowBuildLogsAndNetworking(scope, config, Runner, "payments-migrations");
+        }
 
-            Runner.AddToPrincipalPolicy(new PolicyStatement(new PolicyStatementProps
+        /// <summary>Grants a CodeBuild role its own project's log group and the VPC networking CodeBuild needs.</summary>
+        private static void AllowBuildLogsAndNetworking(Construct scope, InfraConfig config, Role role, string projectSuffix)
+        {
+            var stack = Stack.Of(scope);
+            var projectName = $"{config.Environment}-{projectSuffix}";
+
+            role.AddToPrincipalPolicy(new PolicyStatement(new PolicyStatementProps
             {
                 Sid = "WriteBuildLogs",
                 Actions = new[] { "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents" },
                 Resources = new[]
                 {
-                    $"arn:{Stack.Of(scope).Partition}:logs:{Stack.Of(scope).Region}:{Stack.Of(scope).Account}:log-group:/aws/codebuild/{config.Environment}-payments-migrations*",
-                    $"arn:{Stack.Of(scope).Partition}:logs:{Stack.Of(scope).Region}:{Stack.Of(scope).Account}:log-group:/aws/codebuild/{config.Environment}-payments-migrations*:*"
+                    $"arn:{stack.Partition}:logs:{stack.Region}:{stack.Account}:log-group:/aws/codebuild/{projectName}",
+                    $"arn:{stack.Partition}:logs:{stack.Region}:{stack.Account}:log-group:/aws/codebuild/{projectName}:*"
                 }
             }));
 
-            // Needed for a CodeBuild project attached to the VPC, so the runner can reach the isolated subnets.
-            Runner.AddToPrincipalPolicy(new PolicyStatement(new PolicyStatementProps
+            // Needed for a CodeBuild project attached to the VPC, so the build can reach the isolated subnets.
+            role.AddToPrincipalPolicy(new PolicyStatement(new PolicyStatementProps
             {
                 Sid = "VpcNetworking",
                 Actions = new[]
@@ -71,7 +87,10 @@ namespace InfraDatabase.Database
         /// <summary>Secret holding the payments_migrator password (keys: username, password).</summary>
         public Secret MigratorSecret { get; }
 
-        /// <summary>IAM role the migration runner assumes.</summary>
+        /// <summary>IAM role for the bootstrap project. The only role that can read the master secret.</summary>
+        public Role BootstrapRunner { get; }
+
+        /// <summary>IAM role for the Liquibase migration project. Reads only the migrator secret.</summary>
         public Role Runner { get; }
     }
 }

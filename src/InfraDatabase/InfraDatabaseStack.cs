@@ -30,6 +30,7 @@ namespace InfraDatabase
             new CfnOutput(this, "MigrationRunnerRoleArn", new CfnOutputProps { Value = migrations.Runner.RoleArn });
             new CfnOutput(this, "MigrationRunnerSecurityGroupId", new CfnOutputProps { Value = runner.RunnerSecurityGroup.SecurityGroupId });
             new CfnOutput(this, "MigrationProjectName", new CfnOutputProps { Value = runner.Project.ProjectName });
+            new CfnOutput(this, "MigrationBootstrapProjectName", new CfnOutputProps { Value = runner.BootstrapProject.ProjectName });
             new CfnOutput(this, "MigrationSourceBucketName", new CfnOutputProps { Value = runner.SourceBucket.BucketName });
             new CfnOutput(this, "GitHubInfraDeployRoleArn", new CfnOutputProps { Value = github.DeployRole.RoleArn });
             new CfnOutput(this, "GitHubMigrationsDeployRoleArn", new CfnOutputProps { Value = github.MigrationsDeployRole.RoleArn });
