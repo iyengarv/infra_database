@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Amazon.CDK;
 using Amazon.CDK.AWS.CodeBuild;
+using Amazon.CDK.AWS.ECR;
 using Amazon.CDK.AWS.EC2;
 using Amazon.CDK.AWS.S3;
 using Constructs;
@@ -84,6 +85,30 @@ namespace InfraDatabase.Database
                 SecurityGroups = new[] { EndpointSecurityGroup }
             });
 
+            vpc.AddInterfaceEndpoint("PaymentsEcrApiEndpoint", new InterfaceVpcEndpointOptions
+            {
+                Service = InterfaceVpcEndpointAwsService.ECR,
+                Subnets = endpointSubnets,
+                SecurityGroups = new[] { EndpointSecurityGroup }
+            });
+            vpc.AddInterfaceEndpoint("PaymentsEcrDockerEndpoint", new InterfaceVpcEndpointOptions
+            {
+                Service = InterfaceVpcEndpointAwsService.ECR_DOCKER,
+                Subnets = endpointSubnets,
+                SecurityGroups = new[] { EndpointSecurityGroup }
+            });
+
+            // Private image repository for the runner image. Tags are immutable, so each tag always points at the
+            // same image digest (SHA-256). A change to the image needs a new tag.
+            RunnerRepository = new Repository(scope, "PaymentsMigrationRunnerRepository", new RepositoryProps
+            {
+                RepositoryName = $"{config.Environment}-payments-migration-runner",
+                ImageTagMutability = TagMutability.IMMUTABLE,
+                ImageScanOnPush = true,
+                Encryption = RepositoryEncryption.AES_256,
+                RemovalPolicy = RemovalPolicy.RETAIN
+            });
+
             Project = new Project(scope, "PaymentsMigrationProject", new ProjectProps
             {
                 // The log group for this project is /aws/codebuild/<ProjectName>, which matches the role's log policy.
@@ -97,7 +122,8 @@ namespace InfraDatabase.Database
                 }),
                 Environment = new BuildEnvironment
                 {
-                    BuildImage = LinuxBuildImage.STANDARD_7_0,
+                    // Runner image pushed to the private ECR repository. Bump RunnerImageTag with each image change.
+                    BuildImage = LinuxBuildImage.FromEcrRepository(RunnerRepository, RunnerImageTag),
                     ComputeType = ComputeType.SMALL,
                     Privileged = false
                 },
@@ -173,6 +199,12 @@ namespace InfraDatabase.Database
 
         /// <summary>Security group on the VPC interface endpoints. Accepts 443 from the runner only.</summary>
         public SecurityGroup EndpointSecurityGroup { get; }
+
+        /// <summary>Private ECR repository for the runner image.</summary>
+        public Repository RunnerRepository { get; }
+
+        /// <summary>Tag of the runner image in <see cref="RunnerRepository"/>. Tags are immutable, so bump this for each new image.</summary>
+        public const string RunnerImageTag = "5.0.4-v1";
 
         /// <summary>CodeBuild project that runs the migrations.</summary>
         public Project Project { get; }
