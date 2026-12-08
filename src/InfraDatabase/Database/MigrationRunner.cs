@@ -150,8 +150,9 @@ namespace InfraDatabase.Database
             });
 
             // Liquibase: runs as payments_migrator with only the migrator password. Runs on every migration deploy.
+            // Liquibase reads the password from LIQUIBASE_COMMAND_PASSWORD, so it never appears in the process arguments.
             var migrationVariables = ConnectionVariables(database, config);
-            migrationVariables["MIGRATOR_PASSWORD"] = FromSecret(migrations.MigratorSecret.SecretArn);
+            migrationVariables["LIQUIBASE_COMMAND_PASSWORD"] = FromSecret(migrations.MigratorSecret.SecretArn);
 
             Project = new Project(scope, "PaymentsMigrationProject", new ProjectProps
             {
@@ -170,7 +171,7 @@ namespace InfraDatabase.Database
                     new[]
                     {
                         "echo 'Liquibase: applying changelog to the payments schema'",
-                        "liquibase --url=\"jdbc:postgresql://$DB_HOST:$DB_PORT/$DB_NAME?sslmode=verify-full&sslrootcert=$CODEBUILD_SRC_DIR/certs/rds-global-bundle.pem\" --username=payments_migrator --password=\"$MIGRATOR_PASSWORD\" --changelog-file=changelog/db.changelog-master.yaml --default-schema-name=payments update"
+                        "liquibase --url=\"jdbc:postgresql://$DB_HOST:$DB_PORT/$DB_NAME?sslmode=verify-full&sslrootcert=$CODEBUILD_SRC_DIR/certs/rds-global-bundle.pem\" --username=payments_migrator --changelog-file=changelog/db.changelog-master.yaml --default-schema-name=payments update"
                     }),
                 Timeout = Duration.Minutes(30)
             });
