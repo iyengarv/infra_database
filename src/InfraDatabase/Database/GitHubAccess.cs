@@ -16,8 +16,10 @@ namespace InfraDatabase.Database
     public sealed class GitHubAccess
     {
         private const string Issuer = "token.actions.githubusercontent.com";
-        private const string InfraRepo = "iyengarv/infra_database";
-        private const string MigrationsRepo = "iyengarv/payments_database";
+        // Subject claims use GitHub's immutable form (owner and repo IDs), which this account's OIDC settings produce.
+        // A plain repo-name subject would not match. The IDs also keep the trust valid if a repo is renamed.
+        private const string InfraSubject = "repo:iyengarv@3663542/infra_database@1485205704";
+        private const string MigrationsSubject = "repo:iyengarv@3663542/payments_database@1487651624";
 
         public GitHubAccess(Construct scope, MigrationRunner runner)
         {
@@ -30,7 +32,7 @@ namespace InfraDatabase.Database
 
             DeployRole = new Role(scope, "GitHubInfraDeployRole", new RoleProps
             {
-                AssumedBy = Trust(provider, InfraRepo),
+                AssumedBy = Trust(provider, InfraSubject),
                 Description = "Used by GitHub Actions in iyengarv/infra_database to run cdk deploy on main"
             });
             // cdk deploy assumes the bootstrap roles, which are named cdk-<qualifier>-*. Nothing else is granted here.
@@ -43,7 +45,7 @@ namespace InfraDatabase.Database
 
             MigrationsDeployRole = new Role(scope, "GitHubMigrationsDeployRole", new RoleProps
             {
-                AssumedBy = Trust(provider, MigrationsRepo),
+                AssumedBy = Trust(provider, MigrationsSubject),
                 Description = "Used by GitHub Actions in iyengarv/payments_database to start the migration CodeBuild project on main"
             });
             MigrationsDeployRole.AddToPrincipalPolicy(new PolicyStatement(new PolicyStatementProps
@@ -65,7 +67,7 @@ namespace InfraDatabase.Database
         public Role MigrationsDeployRole { get; }
 
         /// <summary>Trust for one repo, on main only. Pull requests and other branches get no AWS access.</summary>
-        private static FederatedPrincipal Trust(IOpenIdConnectProvider provider, string repo)
+        private static FederatedPrincipal Trust(IOpenIdConnectProvider provider, string subjectPrefix)
         {
             return new FederatedPrincipal(
                 provider.OpenIdConnectProviderArn,
@@ -77,7 +79,7 @@ namespace InfraDatabase.Database
                     },
                     ["StringLike"] = new Dictionary<string, string>
                     {
-                        [$"{Issuer}:sub"] = $"repo:{repo}:ref:refs/heads/main"
+                        [$"{Issuer}:sub"] = $"{subjectPrefix}:ref:refs/heads/main"
                     }
                 },
                 "sts:AssumeRoleWithWebIdentity");
